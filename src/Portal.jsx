@@ -130,7 +130,7 @@ export function RFQ() {
       ))}
       {!items.length ? (
         <p>
-          Your cart is empty. <Link to="/products"><b style={{ fontWeight: 2000 }}>Browse products</b></Link>
+          Your cart is empty. <Link to="/products"><h2>Browse products</h2></Link>
         </p>
       ) : (
         <form
