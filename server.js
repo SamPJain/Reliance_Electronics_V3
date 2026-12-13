@@ -8,6 +8,7 @@ const path = require("path");
 const mail = require("nodemailer");
 const { rateLimit } = require("express-rate-limit");
 
+const { fields: specificationFields, defaults: specificationDefaults } = require("./specifications.json");
 const app = express();
 
 app.disable("x-powered-by");
@@ -266,7 +267,10 @@ const catalog = async () => {
 
   return rows.map((row) => ({
     ...row,
-
+    specifications: {
+      ...(specificationDefaults[row.slug] || {}),
+      ...(typeof row.specifications === "string" ? JSON.parse(row.specifications) : row.specifications || {})
+    },
     features:
       typeof row.features === "string"
         ? JSON.parse(row.features)
@@ -432,6 +436,20 @@ app.delete(
 // ==========================================
 
 function product(body = {}) {
+  const specs = body.specifications ?? {};
+  if (typeof specs !== "object" || Array.isArray(specs)) {
+    throw Object.assign(new Error("Invalid specifications"), { status: 400 });
+  }
+  const normalized = {};
+  for (const {key} of specificationFields) {
+    if (!Object.prototype.hasOwnProperty.call(specs, key)) continue;
+    const value = specs[key];
+    if (typeof value !== "string" || value.length > 300) {
+      throw Object.assign(new Error("Invalid specification: " + key), { status: 400 });
+    }
+    normalized[key] = value.trim();
+  }
+
   const slug = text(body.slug, 100);
   const name = text(body.name, 200);
   const category = text(body.category, 100);
@@ -470,6 +488,7 @@ function product(body = {}) {
     ),
 
     image,
+    body.specifications === undefined ? null : JSON.stringify(normalized),
   ];
 }
 
@@ -493,9 +512,10 @@ app.post(
         short,
         description,
         features,
-        image
+        image,
+        specifications
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 
       product(req.body)
     );
@@ -526,7 +546,8 @@ app.put(
          short = ?,
          description = ?,
          features = ?,
-         image = ?
+         image = ?,
+         specifications = COALESCE(?, specifications)
        WHERE id = ?`,
 
       [
@@ -955,6 +976,16 @@ app.use((error, req, res, next) => {
 // ==========================================
 
 async function migrateDatabase() {
+  const [specColumns] = await db.query(`
+    SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products'
+      AND COLUMN_NAME = 'specifications'
+  `);
+  if (!specColumns.length) {
+    try { await db.query("ALTER TABLE products ADD COLUMN specifications JSON NULL"); }
+    catch (error) { if (error.code !== "ER_DUP_FIELDNAME") throw error; }
+  }
+
   console.log(
     "[DATABASE] Checking database migrations..."
   );
@@ -1039,7 +1070,8 @@ async function initializeDatabase() {
       short TEXT,
       description TEXT,
       features JSON,
-      image VARCHAR(500)
+      image VARCHAR(500),
+      specifications JSON NULL
     )
   `);
 
@@ -1101,9 +1133,10 @@ async function initializeDatabase() {
           short,
           description,
           features,
-          image
+          image,
+        specifications
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 
         product(item)
       );

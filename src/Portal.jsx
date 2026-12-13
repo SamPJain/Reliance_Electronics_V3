@@ -1,3 +1,4 @@
+import specificationConfig from "../specifications.json";
 import Business from "./Business";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -275,70 +276,63 @@ export function RFQ() {
 ========================================================= */
 
 export function Compare() {
-  const { products, compare, setCompare } = usePortal();
-
-  const selected = products.filter((p) => compare.includes(p.slug));
-
+  const { products, compare, setCompare, setCart } = usePortal();
+  const [differences, setDifferences] = useState(false);
+  const selected = products.filter(p => compare.includes(p.slug));
+  const toggle = slug => setCompare(old => {
+    const valid = old.filter(s => products.some(p => p.slug === s));
+    return valid.includes(slug) ? valid.filter(s => s !== slug) : valid.length < 3 ? [...valid, slug] : valid;
+  });
+  const value = (p, key) => key === "category" ? p.category : p.specifications?.[key];
+  const known = v => v != null && String(v).trim() !== "" && !["not specified","not applicable","n/a"].includes(String(v).trim().toLowerCase());
+  const differs = key => new Set(selected.map(p => value(p,key)).filter(known).map(v => String(v).trim().toLowerCase())).size > 1;
+  const fields = [{group:"General",key:"category",label:"Product category",unit:""}, ...specificationConfig.fields];
+  const groups = [...new Set(fields.map(f => f.group))];
   return (
-    <Panel title="Compare products">
-      <p>Select up to three products.</p>
-
+    <Panel title="Technical product comparison">
+      <p>Select up to three products to compare dimensions, performance and deployment specifications.</p>
+      <div className="compare-picker">
+        {products.map(p => <label key={p.slug}>
+          <input type="checkbox" checked={compare.includes(p.slug)}
+            disabled={!compare.includes(p.slug) && selected.length >= 3}
+            onChange={() => toggle(p.slug)} /> {p.name}
+        </label>)}
+      </div>
       <div className="portal-actions">
-        {products.map((p) => (
-          <label key={p.slug}>
-            <input
-              type="checkbox"
-              checked={compare.includes(p.slug)}
-              disabled={!compare.includes(p.slug) && compare.length >= 3}
-              onChange={() =>
-                setCompare((c) =>
-                  c.includes(p.slug)
-                    ? c.filter((s) => s !== p.slug)
-                    : [...c, p.slug],
-                )
-              }
-            />
-
-            {p.name}
-          </label>
-        ))}
+        <label><input type="checkbox" checked={differences} disabled={selected.length < 2}
+          onChange={e => setDifferences(e.target.checked)} /> Show differences only</label>
+        <button type="button" onClick={() => setCompare([])}>Clear selection</button>
       </div>
-
-      <div className="portal-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>Attribute</th>
-
-              {selected.map((p) => (
-                <th key={p.slug}>{p.name}</th>
-              ))}
-            </tr>
-          </thead>
-
-          <tbody>
-            {["image", "category", "short", "description", "features"].map(
-              (k) => (
-                <tr key={k}>
-                  <th>{k}</th>
-
-                  {selected.map((p) => (
-                    <td key={p.slug}>
-                      {k === "image" ? (
-                        <img width="120" src={p.image} alt={p.name} />
-                      ) : k === "features" ? (
-                        (p.features || []).join(" • ")
-                      ) : (
-                        p[k]
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ),
-            )}
-          </tbody>
-        </table>
-      </div>
+      {selected.length < 2 && <p>Select at least two products for a side-by-side comparison.</p>}
+      {selected.length > 0 && <>
+        <p className="compare-note">Missing values are not specified. Highlighted rows indicate differences between known values; missing values are not treated as differences.</p>
+        <div className="portal-scroll technical-compare" tabIndex={0} aria-label="Technical comparison table">
+          <table>
+            <thead><tr><th scope="col">Specification</th>{selected.map(p =>
+              <th scope="col" key={p.slug}>
+                <img src={p.image} alt={p.name} />
+                <Link to={"/products/" + p.slug}>{p.name}</Link>
+                <button type="button" onClick={() => toggle(p.slug)}>Remove</button>
+                <button type="button" onClick={() => setCart(c => ({...c,[p.slug]:Math.min(10000,(c[p.slug]||0)+1)}))}>Add to RFQ</button>
+              </th>)}</tr></thead>
+            <tbody>{groups.map(group => {
+              const rows = fields.filter(f => f.group === group && (!differences || selected.length < 2 || differs(f.key)));
+              if (!rows.length) return null;
+              return <React.Fragment key={group}>
+                <tr className="compare-group"><th colSpan={selected.length+1}>{group}</th></tr>
+                {rows.map(f => <tr key={f.key} className={differs(f.key) ? "compare-difference" : ""}>
+                  <th scope="row">{f.label}{f.unit ? ` (${f.unit})` : ""}</th>
+                  {selected.map(p => <td key={p.slug}>{String(value(p,f.key) ?? "").trim() || <span className="compare-missing">Not specified</span>}</td>)}
+                </tr>)}
+              </React.Fragment>;
+            })}
+            {differences && selected.length >= 2 && !fields.some(f => differs(f.key)) &&
+              <tr><td colSpan={selected.length+1}>No differences established from available specifications.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <Link to="/rfq">View RFQ cart</Link>
+      </>}
     </Panel>
   );
 }
@@ -355,6 +349,7 @@ const blank = {
   description: "",
   features: "",
   image: "",
+  specifications: {},
 };
 
 /* =========================================================
@@ -777,7 +772,7 @@ export function Admin() {
           >
             <h3>{edit.id ? "Edit product" : "Add product"}</h3>
 
-            {Object.keys(blank).map((k) => (
+            {Object.keys(blank).filter(k => k !== "specifications").map((k) => (
               <label key={k}>
                 {k}
 
@@ -806,6 +801,16 @@ export function Admin() {
               </label>
             ))}
 
+            <fieldset className="spec-editor">
+              <legend>Technical specifications</legend>
+              <p>Enter verified model specifications only. Leave unknown values blank; enter Not applicable where appropriate. Use the units shown.</p>
+              {specificationConfig.fields.map(f => (
+                <label key={f.key}>{f.label}{f.unit ? ` (${f.unit})` : ""}
+                  <input maxLength={300} value={edit.specifications?.[f.key] ?? ""}
+                    onChange={e => D(v => ({...v, specifications:{...v.specifications,[f.key]:e.target.value}}))}/>
+                </label>
+              ))}
+            </fieldset>
             <small>
               Features: one per line. Image: /catalog/filename.png (upload image
               to public/catalog before build).
