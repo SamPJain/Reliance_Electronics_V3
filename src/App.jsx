@@ -1133,31 +1133,33 @@ function Contact() {
     setIsSubmitting(true);
 
     try {
-      const [enquiryResult, emailResult] = await Promise.allSettled([
-        submitEnquiry(enquiry),
-        emailjs.send(
-          serviceId,
-          templateId,
-          {
-            name: enquiry.name,
-            from_name: enquiry.name,
-            email: enquiry.email,
-            reply_to: enquiry.email,
-            company: enquiry.company || "Not provided",
-            subject: enquiry.subject,
-            message: enquiry.message || "No additional message",
-          },
-          { publicKey }
-        ),
-      ]);
+  const [enquiryResult, emailResult] = await Promise.allSettled([
+    submitEnquiry(enquiry),
 
-      if (enquiryResult.status === "rejected" && emailResult.status === "rejected") {
-        throw new Error(
-          enquiryResult.reason?.message ||
-            emailResult.reason?.message ||
-            "Unable to send enquiry"
-        );
-      }
+    emailjs.send(
+      serviceId,
+      templateId,
+      {
+        from_name: enquiry.name,
+        from_email: enquiry.email,
+        company: enquiry.company || "Not provided",
+        subject: enquiry.subject,
+        message: enquiry.message || "No additional message",
+      },
+      { publicKey }
+    ),
+  ]);
+
+  if (
+    enquiryResult.status === "rejected" &&
+    emailResult.status === "rejected"
+  ) {
+    throw new Error(
+      enquiryResult.reason?.message ||
+      emailResult.reason?.message ||
+      "Unable to send enquiry"
+    );
+  }
 
       form.reset();
 
