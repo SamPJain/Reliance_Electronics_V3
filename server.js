@@ -1,1150 +1,1095 @@
-import React, { useState } from "react";
-import emailjs from "@emailjs/browser";
-import relianceElectronicsLogo from "./assets/reliance-electronics-logo.png";
+require("dotenv").config({
+  path: require("path").join(__dirname, ".env"),
+});
 
-import { FaPhoneAlt, FaWhatsapp, FaEnvelope } from "react-icons/fa";
-import {
-  PortalProvider,
-  usePortal,
-  ProductActions,
-  RFQ,
-  Compare,
-  Admin,
-  Chat,
-  submitEnquiry,
-} from "./Portal";
-import "./portal.css";
+const express = require("express");
+const mysql = require("mysql2/promise");
+const crypto = require("crypto");
+const path = require("path");
+const mail = require("nodemailer");
+const { rateLimit } = require("express-rate-limit");
 
-import { NavLink, Routes, Route, Link, useParams } from "react-router-dom";
+const app = express();
 
-import { company, clients, benefits, legacyPosts } from "./data";
+app.disable("x-powered-by");
 
-/* =========================================================
-   CONTACT ACTIONS
-========================================================= */
+// ==========================================
+// 1. ENVIRONMENT DIAGNOSTICS
+// ==========================================
 
-function ContactActions({ showLabels = true }) {
-  const phone = company?.phone || "";
-  const whatsapp = company?.whatsapp || "";
-  const email = company?.email || "";
+console.log("========================================");
+console.log("RELIANCE ELECTRONICS - STARTUP");
+console.log("========================================");
 
-  const cleanPhone = phone.replace(/[^\d+]/g, "");
-  const cleanWhatsApp = whatsapp.replace(/\D/g, "");
+console.log("Node version:", process.version);
+console.log("MySQL driver version:", require("mysql2/package.json").version);
+console.log("NODE_ENV:", process.env.NODE_ENV || "development");
+console.log("Working directory:", process.cwd());
+console.log("PORT:", process.env.PORT || 5001);
 
-  return (
-    <div className="contact-actions">
-      {/* PHONE */}
-      {phone && (
-        <a
-          href={`tel:${cleanPhone}`}
-          className="contact-action phone-action"
-          aria-label={`Call ${company.name}`}
-          title="Call us"
-        >
-          <span className="contact-action-icon">
-            <FaPhoneAlt />
-          </span>
+const requiredVariables = [
+  "ADMIN_PASSWORD",
+  "DB_HOST",
+  "DB_USER",
+  "DB_PASSWORD",
+  "DB_NAME",
+];
 
-          {showLabels && (
-            <span className="contact-action-content">
-              <small>Call us</small>
-              <strong>{phone}</strong>
-            </span>
-          )}
-        </a>
-      )}
+console.log("===== REQUIRED ENVIRONMENT VARIABLES =====");
 
-      {/* WHATSAPP */}
-      {whatsapp && (
-        <a
-          href={`https://wa.me/${cleanWhatsApp}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="contact-action whatsapp-action"
-          aria-label={`WhatsApp ${company.name}`}
-          title="Message on WhatsApp"
-        >
-          <span className="contact-action-icon">
-            <FaWhatsapp />
-          </span>
-
-          {showLabels && (
-            <span className="contact-action-content">
-              <small>WhatsApp</small>
-              <strong>{whatsapp}</strong>
-            </span>
-          )}
-        </a>
-      )}
-
-      {/* EMAIL */}
-      {email && (
-        <a
-          href={`mailto:${email}`}
-          className="contact-action email-action"
-          aria-label={`Email ${company.name}`}
-          title="Send email"
-        >
-          <span className="contact-action-icon">
-            <FaEnvelope />
-          </span>
-
-          {showLabels && (
-            <span className="contact-action-content">
-              <small>Email us</small>
-              <strong>{email}</strong>
-            </span>
-          )}
-        </a>
-      )}
-    </div>
+requiredVariables.forEach((key) => {
+  console.log(
+    `${key}: ${process.env[key] ? "CONFIGURED" : "MISSING"}`
   );
+});
+
+console.log(
+  "ADMIN_PASSWORD length:",
+  process.env.ADMIN_PASSWORD?.length || 0
+);
+
+console.log("DB_PORT:", process.env.DB_PORT || 3306);
+
+console.log("===== OPTIONAL ENVIRONMENT VARIABLES =====");
+
+const optionalVariables = [
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_USER",
+  "SMTP_PASSWORD",
+  "ENQUIRY_TO",
+  "OPENAI_API_KEY",
+  "OPENAI_MODEL",
+  "SEED_PRODUCTS",
+];
+
+optionalVariables.forEach((key) => {
+  console.log(
+    `${key}: ${
+      process.env[key] ? "CONFIGURED" : "NOT CONFIGURED"
+    }`
+  );
+});
+
+console.log("========================================");
+
+// ==========================================
+// 2. ENVIRONMENT VALIDATION
+// ==========================================
+
+const secret = process.env.ADMIN_PASSWORD || "";
+
+if (!secret.trim()) {
+  console.error(
+    "[CONFIG ERROR] ADMIN_PASSWORD is missing from the runtime environment."
+  );
+  process.exit(1);
 }
 
-/* =========================================================
-   LAYOUT
-========================================================= */
-
-function Layout({ children }) {
-  const [open, setOpen] = useState(false);
-
-  const closeMenu = () => setOpen(false);
-
-  return (
-    <div className="app">
-      {/* TOP BAR */}
-      <div className="topbar">
-        <div className="container topbar-inner">
-          <span>OEM security equipment since 1996</span>
-
-          <div className="top-contact-icons">
-            {company?.phone && (
-              <a
-                href={`tel:${company.phone.replace(/[^\d+]/g, "")}`}
-                aria-label="Call Reliance Electronics"
-                title={company.phone}
-              >
-                <FaPhoneAlt />
-              </a>
-            )}
-
-            {company?.whatsapp && (
-              <a
-                href={`https://wa.me/${company.whatsapp.replace(/\D/g, "")}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="top-whatsapp"
-                aria-label="Message Reliance Electronics on WhatsApp"
-                title="WhatsApp"
-              >
-                <FaWhatsapp />
-              </a>
-            )}
-
-            {company?.email && (
-              <a
-                href={`mailto:${company.email}`}
-                aria-label="Email Reliance Electronics"
-                title={company.email}
-              >
-                <FaEnvelope />
-              </a>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* NAVIGATION */}
-      <header className="header">
-        <div className="container nav">
-          <Link to="/" className="brand" onClick={closeMenu}>
-            <img
-              className="brand-logo"
-              src={relianceElectronicsLogo}
-              alt="Reliance Electronics"
-            />
-          </Link>
-
-          <button
-            className="menu-btn"
-            onClick={() => setOpen((current) => !current)}
-            aria-label="Toggle navigation"
-            aria-expanded={open}
-          >
-            ☰
-          </button>
-
-          <nav className={open ? "nav-links open" : "nav-links"}>
-            <NavLink to="/" end onClick={closeMenu}>
-              Home
-            </NavLink>
-
-            <NavLink to="/about" onClick={closeMenu}>
-              About
-            </NavLink>
-
-            <NavLink to="/products" onClick={closeMenu}>
-              Products
-            </NavLink>
-
-            <NavLink to="/contact" onClick={closeMenu}>
-              Contact
-            </NavLink>
-
-            <NavLink to="/compare" onClick={closeMenu}>
-              Compare
-            </NavLink>
-            <NavLink to="/rfq" onClick={closeMenu}>
-              RFQ cart
-            </NavLink>
-            <Link className="nav-cta" to="/rfq" onClick={closeMenu}>
-              Request a quote
-              <span>↗</span>
-            </Link>
-          </nav>
-        </div>
-      </header>
-
-      {/* MAIN */}
-      <main>{children}</main>
-
-      {/* FOOTER */}
-      <footer className="footer">
-        <div className="container footer-grid">
-          {/* COMPANY */}
-          <div>
-            <div className="brand footer-brand">
-              <img
-                className="brand-logo"
-                src={relianceElectronicsLogo}
-                alt="Reliance Electronics"
-              />
-            </div>
-
-            <p className="muted">
-              Security and metal detection solutions engineered around practical
-              field requirements.
-            </p>
-
-            <div className="footer-badge">30+ years of OEM experience</div>
-          </div>
-
-          {/* EXPLORE */}
-          <div>
-            <h4>Explore</h4>
-
-            <Link to="/about">About</Link>
-
-            <Link to="/products">Products</Link>
-
-            <Link to="/contact">Contact</Link>
-          </div>
-
-          {/* CONTACT */}
-          <div>
-            <h4>Contact</h4>
-
-            <p>{company?.address}</p>
-
-            <div className="footer-contact-icons">
-              {company?.phone && (
-                <a
-                  href={`tel:${company.phone.replace(/[^\d+]/g, "")}`}
-                  aria-label="Call us"
-                  title={company.phone}
-                >
-                  <FaPhoneAlt />
-                </a>
-              )}
-
-              {company?.whatsapp && (
-                <a
-                  href={`https://wa.me/${company.whatsapp.replace(/\D/g, "")}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="footer-whatsapp"
-                  aria-label="WhatsApp us"
-                  title="WhatsApp"
-                >
-                  <FaWhatsapp />
-                </a>
-              )}
-
-              {company?.email && (
-                <a
-                  href={`mailto:${company.email}`}
-                  aria-label="Email us"
-                  title={company.email}
-                >
-                  <FaEnvelope />
-                </a>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="container footer-bottom">
-          <span>
-            © {new Date().getFullYear()} Reliance Electronics. All rights
-            reserved.
-          </span>
-
-          <span>Redesigned React experience</span>
-        </div>
-      </footer>
-    </div>
+if (secret.length < 16) {
+  console.error(
+    "[CONFIG ERROR] ADMIN_PASSWORD must contain at least 16 characters."
   );
+  process.exit(1);
 }
 
-/* =========================================================
-   PRODUCT VISUAL
-========================================================= */
+console.log("[CONFIG] Admin password validated.");
 
-function ProductVisual({ product }) {
-  if (!product) {
-    return (
-      <div className="product-visual">
-        <div className="product-placeholder">Product image unavailable</div>
-      </div>
+const missingVariables = requiredVariables.filter(
+  (key) => !process.env[key]
+);
+
+if (missingVariables.length > 0) {
+  console.error(
+    "[CONFIG ERROR] Missing environment variables:",
+    missingVariables.join(", ")
+  );
+  process.exit(1);
+}
+
+const databasePort = Number(process.env.DB_PORT || 3306);
+
+if (
+  !Number.isInteger(databasePort) ||
+  databasePort < 1 ||
+  databasePort > 65535
+) {
+  console.error("[CONFIG ERROR] Invalid DB_PORT.");
+  process.exit(1);
+}
+
+// ==========================================
+// 3. MYSQL CONNECTION - GODADDY AIRO
+// ==========================================
+
+const dbConfig = {
+  host: process.env.DB_HOST,
+  port: Number(process.env.DB_PORT || 3306),
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
+  allowPublicKeyRetrieval: true,
+  ssl: false
+};
+
+const db = mysql.createPool(dbConfig);
+
+console.log("[DATABASE] Connection pool created.");
+
+// ==========================================
+// 4. EXPRESS MIDDLEWARE
+// ==========================================
+
+app.use(express.json({ limit: "64kb" }));
+
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 60000,
+    limit: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+  })
+);
+
+const wrap = (fn) => (req, res, next) =>
+  Promise.resolve()
+    .then(() => fn(req, res, next))
+    .catch(next);
+
+// ==========================================
+// 5. HEALTH CHECK
+// ==========================================
+
+app.get("/api/health", async (req, res) => {
+  try {
+    await db.query("SELECT 1");
+
+    res.status(200).json({
+      status: "healthy",
+      database: "connected",
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error(
+      "[HEALTH CHECK]",
+      error.code || error.name
+    );
+
+    res.status(503).json({
+      status: "unhealthy",
+      database: "disconnected",
+      timestamp: new Date().toISOString(),
+    });
+  }
+});
+
+// ==========================================
+// 6. ADMIN AUTHENTICATION
+// ==========================================
+
+const business = require("./business")(app, db, secret);
+const auth = business.auth;
+app.use("/api/admin", (req,res,next)=>{ if (["POST","PUT","PATCH","DELETE"].includes(req.method) && !["/login","/logout"].includes(req.path)) res.on("finish",()=>{if(res.statusCode<300 && req.user) db.execute("INSERT INTO v3_audit(user_id,action) VALUES (?,?)",[req.user.id,req.method+" "+req.path]).catch(()=>console.error("[AUDIT] Write failed"));}); next(); });
+// ==========================================
+// 7. UTILITY FUNCTIONS
+// ==========================================
+
+const text = (value, maxLength = 500) =>
+  typeof value === "string"
+    ? value.trim().slice(0, maxLength)
+    : "";
+
+const catalog = async () => {
+  const [rows] = await db.query(
+    "SELECT * FROM products ORDER BY id"
+  );
+
+  return rows.map((row) => ({
+    ...row,
+    features:
+      typeof row.features === "string"
+        ? JSON.parse(row.features)
+        : row.features,
+  }));
+};
+
+// ==========================================
+// 8. PUBLIC PRODUCTS API
+// ==========================================
+
+app.get(
+  "/api/products",
+  wrap(async (req, res) => {
+    res.json(await catalog());
+  })
+);
+
+// ==========================================
+// 9. ADMIN LOGIN
+// ==========================================
+
+// ==========================================
+// 11. GET ALL ENQUIRIES
+// ==========================================
+
+app.get(
+  "/api/admin/enquiries",
+
+  auth,
+  business.managers,
+
+  wrap(async (req, res) => {
+    const [rows] = await db.query(
+      "SELECT * FROM enquiries ORDER BY id DESC LIMIT 500"
+    );
+
+    res.json(rows);
+  })
+);
+
+// ==========================================
+// 12. UPDATE ENQUIRY STATUS
+// ==========================================
+
+app.patch(
+  "/api/admin/enquiries/:id",
+
+  auth,
+  business.managers,
+
+  wrap(async (req, res) => {
+    const allowedStatuses = [
+      "New",
+      "Contacted",
+      "Quoted",
+      "Closed",
+    ];
+
+    if (!allowedStatuses.includes(req.body?.status)) {
+      return res.status(400).json({
+        message: "Invalid status",
+      });
+    }
+
+    await db.execute(
+      "UPDATE enquiries SET status=? WHERE id=?",
+      [
+        req.body.status,
+        req.params.id,
+      ]
+    );
+
+    res.json({ ok: true });
+  })
+);
+
+// ==========================================
+// 13. PRODUCT VALIDATION
+// ==========================================
+
+function product(body = {}) {
+  const slug = text(body.slug, 100);
+  const name = text(body.name, 200);
+  const category = text(body.category, 100);
+  const image = text(body.image, 500);
+
+  if (
+    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) ||
+    !name ||
+    !category ||
+    (
+      image &&
+      !/^\/catalog\/[a-zA-Z0-9._-]+$/.test(image)
+    )
+  ) {
+    throw Object.assign(
+      new Error("Invalid product fields or image path"),
+      { status: 400 }
     );
   }
 
-  return (
-    <div className="product-visual">
-      {product.image ? (
-        <img
-          src={product.image}
-          alt={product.name || "Reliance Electronics product"}
-          className="product-image"
-          loading="lazy"
-        />
-      ) : (
-        <div className="product-placeholder">{product.name}</div>
-      )}
-    </div>
-  );
+  return [
+    slug,
+    name,
+    category,
+    text(body.short, 1000),
+    text(body.description, 5000),
+
+    JSON.stringify(
+      Array.isArray(body.features)
+        ? body.features
+            .slice(0, 30)
+            .map((item) => text(item, 300))
+        : []
+    ),
+
+    image,
+  ];
 }
 
-/* =========================================================
-   HOME
-========================================================= */
+// ==========================================
+// 14. CREATE PRODUCT
+// ==========================================
 
-function Home() {
-  const { products } = usePortal();
-  return (
-    <>
-      {/* HERO */}
-      <section className="hero">
-        <div className="hero-orb orb-a"></div>
-        <div className="hero-orb orb-b"></div>
+app.post(
+  "/api/admin/products",
 
-        <div className="container hero-grid">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span></span>
-              Security detection systems
-            </div>
+  auth,
+  business.managers,
 
-            <h1>
-              Detection technology built for <em>real-world security.</em>
-            </h1>
+  wrap(async (req, res) => {
+    await db.execute(
+      `INSERT INTO products
+      (
+        slug,
+        name,
+        category,
+        short,
+        description,
+        features,
+        image
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
 
-            <p className="hero-text">
-              Reliable metal detection and inspection solutions from an
-              experienced Indian OEM, serving security-focused applications
-              since 1996.
-            </p>
+      product(req.body)
+    );
 
-            <div className="hero-actions">
-              <Link to="/products" className="btn btn-primary">
-                Explore products
-                <span>→</span>
-              </Link>
+    res.json({ ok: true });
+  })
+);
 
-              <Link to="/contact" className="btn btn-ghost">
-                Talk to our team
-              </Link>
-            </div>
+// ==========================================
+// 15. UPDATE PRODUCT
+// ==========================================
 
-            <div className="hero-stats">
-              <div>
-                <strong>30+</strong>
-                <span>Years OEM experience</span>
-              </div>
+app.put(
+  "/api/admin/products/:id",
 
-              <div>
-                <strong>ISO</strong>
-                <span>9001:2008 certified</span>
-              </div>
+  auth,
+  business.managers,
 
-              <div>
-                <strong>India</strong>
-                <span>Nationwide delivery</span>
-              </div>
-            </div>
-          </div>
+  wrap(async (req, res) => {
+    await db.execute(
+      `UPDATE products
+      SET
+        slug=?,
+        name=?,
+        category=?,
+        short=?,
+        description=?,
+        features=?,
+        image=?
+      WHERE id=?`,
 
-          {/* HERO ART */}
-          <div className="hero-art">
-            <div className="scan-ring ring-1"></div>
-            <div className="scan-ring ring-2"></div>
-            <div className="scan-ring ring-3"></div>
+      [
+        ...product(req.body),
+        req.params.id,
+      ]
+    );
 
-            <div className="hero-device">
-              <div className="hd-top"></div>
+    res.json({ ok: true });
+  })
+);
 
-              <div className="hd-frame">
-                <span></span>
-                <span></span>
-              </div>
+// ==========================================
+// 16. DELETE PRODUCT
+// ==========================================
 
-              <div className="hd-base"></div>
-            </div>
+app.delete(
+  "/api/admin/products/:id",
 
-            <div className="floating-card card-top">
-              <span className="pulse"></span>
+  auth,
+  business.managers,
 
-              <div>
-                <b>ACTIVE</b>
-                <small>Screening system</small>
-              </div>
-            </div>
+  wrap(async (req, res) => {
+    await db.execute(
+      "DELETE FROM products WHERE id=?",
+      [req.params.id]
+    );
 
-            <div className="floating-card card-bottom">
-              <b>01</b>
+    res.json({ ok: true });
+  })
+);
 
-              <span>
-                Precision
-                <br />
-                screening
-              </span>
-            </div>
-          </div>
-        </div>
-      </section>
+// ==========================================
+// 17. CONTACT FORM AND RFQ
+// ==========================================
 
-      {/* INTRODUCTION */}
-      <section className="section intro">
-        <div className="container intro-grid">
-          <div>
-            <div className="eyebrow dark">
-              <span></span>
-              Who we are
-            </div>
+app.post(
+  "/api/contact",
 
-            <h2>
-              Three decades of <em>security expertise.</em>
-            </h2>
-          </div>
+  rateLimit({
+    windowMs: 60000,
+    limit: 5,
+  }),
 
-          <div>
-            <p className="lead">
-              Reliance Electronics has been a pioneer in safety equipment
-              manufacturing since 1996 and introduced fourth-generation metal
-              detectors in India.
-            </p>
+  wrap(async (req, res) => {
+    const body = req.body || {};
 
-            <p>
-              Its portfolio includes handheld, walk-through, deep-search and
-              vehicle-inspection solutions, with a focus on dependable
-              deployment and customer support.
-            </p>
+    const name = text(body.name, 150);
+    const email = text(body.email, 254);
+    const company = text(body.company, 200);
+    const subject = text(body.subject, 200);
+    const message = text(body.message, 5000);
 
-            <Link className="text-link" to="/about">
-              Discover our story
-              <span>→</span>
-            </Link>
-          </div>
-        </div>
-      </section>
+    if (
+      !name ||
+      !subject ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    ) {
+      return res.status(400).json({
+        message: "Name, valid email and subject required",
+      });
+    }
 
-      {/* PRODUCTS */}
-      <section className="section dark-section">
-        <div className="container">
-          <div className="section-heading">
-            <div>
-              <div className="eyebrow">
-                <span></span>
-                Product portfolio
-              </div>
+    const items = [];
 
-              <h2>
-                Security tools for <em>different checkpoints.</em>
-              </h2>
-            </div>
-
-            <Link className="text-link light" to="/products">
-              View all products →
-            </Link>
-          </div>
-
-          <div className="product-grid">
-            {products.slice(0, 4).map((product) => (
-              <Link
-                to={`/products/${product.slug}`}
-                className="product-card"
-                key={product.id || product.slug}
-              >
-                <ProductVisual product={product} />
-
-                <div className="product-card-copy">
-                  <small>{product.category}</small>
-
-                  <h3>{product.name}</h3>
-
-                  <span className="arrow">↗</span>
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* BENEFITS */}
-      <section className="section benefits">
-        <div className="container">
-          <div className="section-heading">
-            <div>
-              <div className="eyebrow dark">
-                <span></span>
-                Why Reliance
-              </div>
-
-              <h2>
-                Support that goes <em>beyond the device.</em>
-              </h2>
-            </div>
-          </div>
-
-          <div className="benefit-grid">
-            {benefits.map(([number, title, body]) => (
-              <div className="benefit" key={number}>
-                <span>{number}</span>
-
-                <h3>{title}</h3>
-
-                <p>{body}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* CLIENTS */}
-      <section className="section clients-section">
-        <div className="container">
-          <div className="section-heading">
-            <div>
-              <div className="eyebrow dark">
-                <span></span>
-                Our clients
-              </div>
-
-              <h2>
-                Trusted across <em>industries and institutions.</em>
-              </h2>
-            </div>
-          </div>
-
-          <div className="clients-grid">
-            {clients.map((client) => (
-              <div className="client-card" key={client.name + client.image}>
-                <img
-                  className="client-logo"
-                  src={client.image}
-                  alt={`${client.name} client logo`}
-                  loading="lazy"
-                />
-              </div>
-            ))}
-          </div>
-
-          <p className="clients-note">
-            Logos featured in the Our Clients section of the original Reliance
-            Electronics website.
-          </p>
-        </div>
-      </section>
-
-      {/* CTA */}
-      <section className="section quote-band">
-        <div className="container quote-grid">
-          <div>
-            <div className="eyebrow">
-              <span></span>
-              Need the right setup?
-            </div>
-
-            <h2>Tell us what you're securing.</h2>
-          </div>
-
-          <Link to="/contact" className="btn btn-light">
-            Request a quotation
-            <span>→</span>
-          </Link>
-        </div>
-      </section>
-    </>
-  );
-}
-
-/* =========================================================
-   ABOUT
-========================================================= */
-
-function About() {
-  return (
-    <PageShell
-      eyebrow="About Reliance Electronics"
-      title={
-        <>
-          Experience that <em>keeps evolving.</em>
-        </>
+    if (
+      Array.isArray(body.items) &&
+      body.items.length
+    ) {
+      if (body.items.length > 50) {
+        return res.status(400).json({
+          message: "Too many items",
+        });
       }
-      intro="The redesigned page retains the company information published on the existing About page while presenting it in a clearer, more modern structure."
-    >
-      <section className="section">
-        <div className="container story-grid">
-          <div className="story-number">
-            1996
-            <span>—</span>
-            NOW
-          </div>
 
-          <div>
-            <h2>Built around dependable detection.</h2>
+      const products = await catalog();
 
-            <p className="lead">
-              Reliance Electronics has been a pioneer in safety equipment
-              manufacturing since 1996. The company states that it was the first
-              to introduce fourth-generation metal detectors in India.
-            </p>
-
-            <p>
-              Its stated mission is to provide a wide range of cutting-edge
-              metal detection solutions, including Hand Held Metal Detectors,
-              Door Frame Metal Detectors, Deep Search Metal Detectors, Under
-              Vehicle Search Mirrors, Letter Bomb Detectors and related
-              solutions.
-            </p>
-
-            <div className="cert-card">
-              <div className="cert-icon">ISO</div>
-
-              <div>
-                <b>{company?.certification}</b>
-
-                <span>
-                  Quality certification highlighted on the existing website
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section soft-section">
-        <div className="container">
-          <div className="eyebrow dark">
-            <span></span>
-            Leadership
-          </div>
-
-          <div className="leader-card">
-            <div className="leader-avatar">SM</div>
-
-            <div>
-              <small>Co-Founder & Managing Director</small>
-
-              <h2>Santosh Mandlecha</h2>
-
-              <p>
-                The existing site describes Santosh Mandlecha as the driving
-                force behind the company, with a focus on innovation and
-                expanding its portfolio of security products.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
-    </PageShell>
-  );
-}
-
-/* =========================================================
-   PRODUCTS
-========================================================= */
-
-function Products() {
-  const { products } = usePortal();
-  return (
-    <PageShell
-      eyebrow="Product portfolio"
-      title={
-        <>
-          Solutions for <em>security screening.</em>
-        </>
-      }
-      intro="Browse the product categories listed on the existing Reliance Electronics website."
-    >
-      <section className="section products-page">
-        <div className="container all-products">
-          {products.map((product) => (
-            <div key={product.slug}>
-              <Link
-                to={`/products/${product.slug}`}
-                className="large-product"
-                key={product.id || product.slug}
-              >
-                <ProductVisual product={product} />
-
-                <div>
-                  <small>{product.category}</small>
-
-                  <h2>{product.name}</h2>
-
-                  <p>{product.short}</p>
-
-                  <span className="text-link">View product →</span>
-                </div>
-              </Link>
-              <ProductActions product={product} />
-            </div>
-          ))}
-        </div>
-      </section>
-    </PageShell>
-  );
-}
-
-/* =========================================================
-   PRODUCT DETAIL
-========================================================= */
-
-function ProductDetail() {
-  const { products } = usePortal();
-  const { slug } = useParams();
-
-  const product = products.find((item) => item.slug === slug);
-
-  if (!product) {
-    return (
-      <PageShell
-        eyebrow="Product"
-        title={
-          <>
-            Product <em>not found.</em>
-          </>
+      for (const item of body.items) {
+        if (!item || typeof item !== "object") {
+          return res.status(400).json({
+            message: "Invalid quotation item",
+          });
         }
-        intro="The requested product could not be found."
-      >
-        <section className="section">
-          <div className="container">
-            <Link to="/products" className="btn btn-primary">
-              View all products →
-            </Link>
-          </div>
-        </section>
-      </PageShell>
+
+        const selectedProduct = products.find(
+          (p) => p.slug === item.slug
+        );
+
+        if (
+          !selectedProduct ||
+          !Number.isInteger(item.quantity) ||
+          item.quantity < 1 ||
+          item.quantity > 10000
+        ) {
+          return res.status(400).json({
+            message: "Invalid quotation item",
+          });
+        }
+
+        items.push({
+          slug: selectedProduct.slug,
+          name: selectedProduct.name,
+          quantity: item.quantity,
+        });
+      }
+    }
+
+    const [result] = await db.execute(
+      `INSERT INTO enquiries
+      (
+        name,
+        email,
+        company,
+        subject,
+        message,
+        items
+      )
+      VALUES (?, ?, ?, ?, ?, ?)`,
+
+      [
+        name,
+        email,
+        company,
+        subject,
+        message,
+        JSON.stringify(items),
+      ]
     );
-  }
 
-  return (
-    <PageShell
-      eyebrow={`Products / ${product.category}`}
-      title={
-        <>
-          {product.name} <em>for demanding searches.</em>
-        </>
-      }
-      intro={product.short}
-    >
-      <section className="section detail-section">
-        <div className="container detail-grid">
-          <ProductVisual product={product} />
+    console.log(
+      "[ENQUIRY] New enquiry saved:",
+      result.insertId
+    );
 
-          <div className="detail-copy">
-            <div className="eyebrow dark">
-              <span></span>
-              Product overview
-            </div>
+    let notification = "not_configured";
 
-            <h2>{product.name}</h2>
+    // Send email if SMTP is configured.
 
-            <p className="lead">{product.short}</p>
+    if (
+      process.env.SMTP_HOST &&
+      process.env.SMTP_USER &&
+      process.env.SMTP_PASSWORD &&
+      process.env.ENQUIRY_TO
+    ) {
+      try {
+        const smtpPort = Number(
+          process.env.SMTP_PORT || 587
+        );
 
-            <p>{product.description}</p>
+        const transporter = mail.createTransport({
+          host: process.env.SMTP_HOST,
+          port: smtpPort,
+          secure: smtpPort === 465,
 
-            {product.features && product.features.length > 0 && (
-              <div className="product-features">
-                <h3>Key features</h3>
+          auth: {
+            user: process.env.SMTP_USER,
+            pass: process.env.SMTP_PASSWORD,
+          },
 
-                <ul>
-                  {product.features.map((feature) => (
-                    <li key={feature}>{feature}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
+          connectionTimeout: 8000,
+          socketTimeout: 10000,
+        });
 
-            <Link to="/contact" className="btn btn-primary">
-              Request product details →
-            </Link>
-            <ProductActions product={product} />
-          </div>
-        </div>
-      </section>
-    </PageShell>
-  );
-}
+        await transporter.sendMail({
+          from: process.env.SMTP_USER,
+          to: process.env.ENQUIRY_TO,
+          replyTo: email,
 
-/* =========================================================
-   CONTACT
-========================================================= */
+          subject:
+            "Website enquiry #" + result.insertId,
 
-function Contact() {
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submissionMessage, setSubmissionMessage] = useState("");
+          text: `
+New Website Enquiry
 
-  const handleSubmit = async (event) => {
-    event.preventDefault();
-    setSubmissionMessage("");
+Enquiry ID: ${result.insertId}
+Name: ${name}
+Email: ${email}
+Company: ${company}
+Subject: ${subject}
 
-    const form = event.currentTarget;
-    const enquiry = Object.fromEntries(new FormData(form));
-    const serviceId =
-      import.meta.env.VITE_EMAILJS_SERVICE_ID?.trim() || "service_3nnl98e";
+Message:
+${message}
 
-    const templateId =
-      import.meta.env.VITE_EMAILJS_TEMPLATE_ID?.trim() || "template_fmq4wrs";
+Requested Products:
+${JSON.stringify(items, null, 2)}
+          `,
+        });
 
-    const publicKey =
-      import.meta.env.VITE_EMAILJS_PUBLIC_KEY?.trim() || "x-EPY5RpFXkkT-hKA";
-    setIsSubmitting(true);
+        notification = "sent";
 
-    try {
-      const templateParams = {
-        from_name: enquiry.name,
-        from_email: enquiry.email,
-        reply_to: enquiry.email,
-        company: enquiry.company || "Not provided",
-        subject: enquiry.subject || "New Customer Enquiry",
-        message: enquiry.message || "No additional message",
-      };
-
-      const [enquiryResult, emailResult] = await Promise.allSettled([
-        submitEnquiry(enquiry),
-
-        emailjs.send(serviceId, templateId, templateParams, {
-          publicKey: publicKey,
-        }),
-      ]);
-
-      // Database submission result
-      if (enquiryResult.status === "fulfilled") {
-        console.log("Enquiry saved successfully.");
-      } else {
-        console.error("Database submission failed:", enquiryResult.reason);
-      }
-
-      // Email notification result
-      if (emailResult.status === "fulfilled") {
-        console.log("Email sent successfully:", emailResult.value);
-      } else {
-        console.error("EmailJS notification failed:", emailResult.reason);
-
-        console.error("EmailJS error status:", emailResult.reason?.status);
+        console.log(
+          "[EMAIL] Notification sent:",
+          result.insertId
+        );
+      } catch (error) {
+        notification = "failed";
 
         console.error(
-          "EmailJS error message:",
-          emailResult.reason?.text || emailResult.reason?.message,
+          "[EMAIL] Notification failed:",
+          result.insertId,
+          error.code || error.name
         );
       }
-
-      if (
-        enquiryResult.status === "rejected" &&
-        emailResult.status === "rejected"
-      ) {
-        throw new Error(
-          enquiryResult.reason?.message ||
-            emailResult.reason?.text ||
-            emailResult.reason?.message ||
-            "Unable to submit enquiry",
-        );
-      }
-
-      form.reset();
-
-      if (emailResult.status === "fulfilled") {
-        setSubmissionMessage("Thank you. Your enquiry has been received.");
-      } else {
-        console.error("EmailJS notification failed:", emailResult.reason);
-        setSubmissionMessage(
-          "Thank you. Your enquiry was saved, but the email notification could not be sent.",
-        );
-      }
-
-      if (enquiryResult.status === "rejected") {
-        console.error("Enquiry database save failed:", enquiryResult.reason);
-      }
-    } catch (error) {
-      console.error("Enquiry failed:", error);
-      setSubmissionMessage(
-        "Unable to send your enquiry. Please try again later.",
-      );
-    } finally {
-      setIsSubmitting(false);
     }
-  };
 
-  return (
-    <PageShell
-      eyebrow="Contact"
-      title={
-        <>
-          Let's build the right <em>security setup.</em>
-        </>
+    await db.execute(
+      "UPDATE enquiries SET notification=? WHERE id=?",
+
+      [
+        notification,
+        result.insertId,
+      ]
+    );
+
+    res.status(201).json({
+      id: result.insertId,
+      notification,
+    });
+  })
+);
+
+// ==========================================
+// 18. AI CHATBOT AND RECOMMENDATIONS
+// ==========================================
+
+app.post(
+  "/api/chat",
+
+  rateLimit({
+    windowMs: 60000,
+    limit: 8,
+  }),
+
+  wrap(async (req, res) => {
+    const question = text(
+      req.body?.question,
+      500
+    );
+
+    if (!question) {
+      return res.status(400).json({
+        message: "Enter a question",
+      });
+    }
+
+    const products = await catalog();
+
+    const words =
+      question.toLowerCase().match(/[a-z]{3,}/g) || [];
+
+    const ranked = products
+      .map((p) => ({
+        p,
+
+        score: words.filter((word) =>
+          JSON.stringify(p)
+            .toLowerCase()
+            .includes(word)
+        ).length,
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const suggestions = ranked
+      .filter((item) => item.score > 0)
+      .slice(0, 3)
+      .map((item) => item.p.slug);
+
+    let answer = suggestions.length
+      ? "These catalogue products may match your requirements. Confirm suitability with our sales team."
+      : "Please describe your screening requirements or contact our sales team.";
+
+    if (process.env.OPENAI_API_KEY) {
+      try {
+        const response = await fetch(
+          "https://api.openai.com/v1/chat/completions",
+
+          {
+            method: "POST",
+
+            headers: {
+              Authorization:
+                "Bearer " + process.env.OPENAI_API_KEY,
+
+              "Content-Type": "application/json",
+            },
+
+            body: JSON.stringify({
+              model:
+                process.env.OPENAI_MODEL ||
+                "gpt-4.1-mini",
+
+              messages: [
+                {
+                  role: "system",
+
+                  content:
+                    "You are a product catalogue assistant. " +
+                    "Use only the supplied catalogue. " +
+                    "Do not invent specifications, prices or certifications. " +
+                    "Do not provide evasion or harmful operational advice. " +
+                    "Recommend product names and suggest contacting sales. " +
+                    "Catalogue: " +
+                    JSON.stringify(
+                      products.map(
+                        ({ name, short, features }) => ({
+                          name,
+                          short,
+                          features,
+                        })
+                      )
+                    ),
+                },
+
+                {
+                  role: "user",
+                  content: question,
+                },
+              ],
+
+              max_tokens: 250,
+            }),
+
+            signal: AbortSignal.timeout(15000),
+          }
+        );
+
+        if (response.ok) {
+          const data = await response.json();
+
+          answer =
+            data.choices?.[0]?.message?.content ||
+            answer;
+        } else {
+          console.error(
+            "[AI] Request failed. HTTP status:",
+            response.status
+          );
+        }
+      } catch (error) {
+        console.error(
+          "[AI] Service unavailable:",
+          error.name
+        );
       }
-      intro="Reach Reliance Electronics for product information, quotations, installation support or application discussions."
-    >
-      <section className="section contact-section">
-        <div className="container contact-grid">
-          {/* CONTACT INFORMATION */}
-          <div className="contact-info">
-            <div className="contact-info-heading">
-              <div className="eyebrow dark">
-                <span></span>
-                Get in touch
-              </div>
+    }
 
-              <h2>Contact our team</h2>
+    res.json({
+      answer,
+      suggestions,
+    });
+  })
+);
 
-              <p>
-                Reach us by phone, WhatsApp or email for product information,
-                quotations and support.
-              </p>
-            </div>
+// ==========================================
+// 19. UNKNOWN API ROUTES
+// ==========================================
 
-            <ContactActions />
+app.use("/api", (req, res) => {
+  res.status(404).json({
+    message: "API route not found",
+  });
+});
 
-            <div className="contact-address">
-              <span className="contact-address-icon">⌖</span>
+// ==========================================
+// 20. SERVE REACT PRODUCTION BUILD
+// ==========================================
 
-              <div>
-                <small>Works</small>
+const distPath = path.join(
+  __dirname,
+  "dist"
+);
 
-                <strong>{company?.address}</strong>
-              </div>
-            </div>
-          </div>
+app.use(express.static(distPath));
 
-          {/* CONTACT FORM */}
-          <form className="contact-form" onSubmit={handleSubmit}>
-            <div className="form-row">
-              <label>
-                Name
-                <input
-                  type="text"
-                  name="name"
-                  placeholder="Your name"
-                  required
-                />
-              </label>
-
-              <label>
-                Company
-                <input type="text" name="company" placeholder="Company name" />
-              </label>
-            </div>
-
-            <label>
-              Email
-              <input
-                type="email"
-                name="email"
-                placeholder="you@company.com"
-                required
-              />
-            </label>
-
-            <label>
-              What do you need?
-              <select name="subject" defaultValue="" required>
-                <option value="" disabled>
-                  Select an option
-                </option>
-
-                <option value="Product information">Product information</option>
-
-                <option value="Request a quotation">Request a quotation</option>
-
-                <option value="Installation / service">
-                  Installation / service
-                </option>
-
-                <option value="Other">Other</option>
-              </select>
-            </label>
-
-            <label>
-              Message
-              <textarea
-                name="message"
-                rows="5"
-                placeholder="Tell us about your application or requirement"
-              />
-            </label>
-
-            <button
-              className="btn btn-primary"
-              type="submit"
-              disabled={isSubmitting}
-            >
-              {isSubmitting ? "Sending..." : "Send enquiry →"}
-            </button>
-
-            <p className="form-note" role="status" aria-live="polite">
-              {submissionMessage ||
-                "We'll reply to the email address you provide."}
-            </p>
-          </form>
-        </div>
-      </section>
-    </PageShell>
-  );
-}
-
-/* =========================================================
-   LEGACY
-========================================================= */
-
-function Legacy() {
-  return (
-    <PageShell
-      eyebrow="Legacy content"
-      title={
-        <>
-          Existing content, <em>cleanly preserved.</em>
-        </>
+app.get(/.*/, (req, res, next) => {
+  res.sendFile(
+    path.join(distPath, "index.html"),
+    (error) => {
+      if (error) {
+        next(error);
       }
-      intro="The current site also exposes legacy WordPress-style shop and blog/category content. It is retained here so discovered page content is not silently discarded."
-    >
-      <section className="section">
-        <div className="container legacy-grid">
-          {/* SHOP */}
-          <div className="legacy-panel">
-            <div className="eyebrow dark">
-              <span></span>
-              Existing shop data
-            </div>
+    }
+  );
+});
 
-            <h2>Shop</h2>
+// ==========================================
+// 21. GLOBAL ERROR HANDLER
+// ==========================================
 
-            <p>
-              The current shop page reports two entries named "Fresh Red
-              Watermelon" and "Fresh Yellow Malta". These appear inconsistent
-              with the company's security-equipment catalog, so they are
-              preserved as legacy data rather than presented as Reliance
-              products.
-            </p>
+app.use((error, req, res, next) => {
+  console.error(
+    "[APPLICATION ERROR]",
+    error.code || error.name
+  );
 
-            <div className="legacy-row">
-              <b>Fresh Red Watermelon</b>
+  if (res.headersSent) {
+    return next(error);
+  }
 
-              <span>$120.00</span>
-            </div>
+  res.status(error.status || 500).json({
+    message:
+      error.status === 400
+        ? error.message
+        : "Request failed. Please try again.",
+  });
+});
 
-            <div className="legacy-row">
-              <b>Fresh Yellow Malta</b>
+// ==========================================
+// 22. DATABASE INITIALIZATION
+// ==========================================
 
-              <span>$20.00</span>
-            </div>
-          </div>
+async function initializeDatabase() {
+  console.log(
+    "[DATABASE] Testing MySQL connection..."
+  );
 
-          {/* POSTS */}
-          <div className="legacy-panel">
-            <div className="eyebrow dark">
-              <span></span>
-              Existing posts
-            </div>
+  await db.query("SELECT 1");
 
-            <h2>Technology / Uncategorized</h2>
+  console.log(
+    "[DATABASE] MySQL connected successfully."
+  );
 
-            {legacyPosts.map((post) => (
-              <div className="post-row" key={post}>
-                {post}
+  console.log(
+    "[DATABASE] Creating products table..."
+  );
 
-                <span>→</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-    </PageShell>
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS products (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      slug VARCHAR(100) UNIQUE NOT NULL,
+      name VARCHAR(200) NOT NULL,
+      category VARCHAR(100) NOT NULL,
+      short TEXT,
+      description TEXT,
+      features JSON,
+      image VARCHAR(500)
+    )
+  `);
+
+  console.log(
+    "[DATABASE] Products table ready."
+  );
+
+  console.log(
+    "[DATABASE] Creating enquiries table..."
+  );
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS enquiries (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      name VARCHAR(150),
+      email VARCHAR(254),
+      company VARCHAR(200),
+      subject VARCHAR(200),
+      message TEXT,
+      items JSON,
+      status VARCHAR(20) DEFAULT 'New',
+      notification VARCHAR(30) DEFAULT 'pending',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+
+  console.log(
+    "[DATABASE] Enquiries table ready."
+  );
+
+  // Import initial products if enabled.
+
+  if (process.env.SEED_PRODUCTS === "true") {
+    console.log(
+      "[DATABASE] Importing initial products..."
+    );
+
+    const seedProducts = require("./seed.json");
+
+    for (const item of seedProducts) {
+      await db.execute(
+        `INSERT IGNORE INTO products
+        (
+          slug,
+          name,
+          category,
+          short,
+          description,
+          features,
+          image
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+
+        product(item)
+      );
+    }
+
+    console.log(
+      "[DATABASE] Product seeding completed."
+    );
+  }
+
+  const [rows] = await db.query(
+    "SELECT COUNT(*) AS total FROM products"
+  );
+
+  console.log(
+    "[DATABASE] Total products:",
+    rows[0].total
   );
 }
 
-/* =========================================================
-   PAGE SHELL
-========================================================= */
+// ==========================================
+// 23. SERVER STARTUP
+// ==========================================
 
-function PageShell({ eyebrow, title, intro, children }) {
-  return (
-    <>
-      <section className="page-hero">
-        <div className="container">
-          <div className="eyebrow">
-            <span></span>
-            {eyebrow}
-          </div>
+let server;
 
-          <h1>{title}</h1>
-
-          <p>{intro}</p>
-        </div>
-      </section>
-
-      {children}
-    </>
+async function start() {
+  console.log(
+    "[STARTUP] Initializing application..."
   );
+
+  await initializeDatabase();
+  await business.init();
+
+  const port = Number(
+    process.env.PORT || 5001
+  );
+
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw Object.assign(
+      new Error("Invalid server port"),
+      { code: "INVALID_PORT" }
+    );
+  }
+
+  server = app.listen(
+    port,
+    "0.0.0.0",
+    () => {
+      console.log("========================================");
+      console.log("RELIANCE ELECTRONICS SERVER STARTED");
+      console.log("========================================");
+
+      console.log(
+        "Environment:",
+        process.env.NODE_ENV || "development"
+      );
+
+      console.log("Server port:", port);
+      console.log("Database: CONNECTED");
+      console.log("Admin configuration: READY");
+      console.log("Health endpoint: /api/health");
+      console.log("Products endpoint: /api/products");
+
+      console.log("========================================");
+    }
+  );
+
+  server.on("error", (error) => {
+    console.error(
+      "[SERVER ERROR]",
+      error.code || error.name
+    );
+
+    process.exit(1);
+  });
 }
 
-/* =========================================================
-   APP ROUTING
-========================================================= */
+// ==========================================
+// 24. GRACEFUL SHUTDOWN
+// ==========================================
 
-function App() {
-  return (
-    <PortalProvider>
-      <Layout>
-        <Routes>
-          <Route path="/rfq" element={<RFQ />} />
-          <Route path="/compare" element={<Compare />} />
-          <Route path="/admin" element={<Admin />} />
+let shuttingDown = false;
 
-          <Route path="/" element={<Home />} />
+async function shutdown(signal) {
+  if (shuttingDown) {
+    return;
+  }
 
-          <Route path="/about" element={<About />} />
+  shuttingDown = true;
 
-          <Route path="/products" element={<Products />} />
-
-          <Route path="/products/:slug" element={<ProductDetail />} />
-
-          <Route path="/contact" element={<Contact />} />
-
-          <Route path="/shop" element={<Legacy />} />
-
-          <Route path="/category/uncategorized" element={<Legacy />} />
-
-          <Route path="/category/technology" element={<Legacy />} />
-
-          <Route path="*" element={<Home />} />
-        </Routes>
-
-        <Chat />
-      </Layout>
-    </PortalProvider>
+  console.log(
+    `[SHUTDOWN] Received ${signal}`
   );
+
+  const timeout = setTimeout(() => {
+    process.exit(1);
+  }, 10000);
+
+  timeout.unref();
+
+  try {
+    if (server) {
+      await new Promise((resolve, reject) => {
+        server.close((error) => {
+          if (error) {
+            reject(error);
+          } else {
+            resolve();
+          }
+        });
+      });
+    }
+
+    business.stop();
+    await db.end();
+
+    console.log(
+      "[SHUTDOWN] Database connection closed."
+    );
+
+    process.exit(0);
+  } catch (error) {
+    console.error(
+      "[SHUTDOWN] Shutdown failed."
+    );
+
+    process.exit(1);
+  }
 }
 
-export default App;
+process.on(
+  "SIGTERM",
+  () => shutdown("SIGTERM")
+);
+
+process.on(
+  "SIGINT",
+  () => shutdown("SIGINT")
+);
+
+// ==========================================
+// 25. START APPLICATION
+// ==========================================
+
+start().catch((error) => {
+  console.error("========================================");
+  console.error("APPLICATION STARTUP FAILED");
+  console.error("========================================");
+
+  console.error(
+    "Error code:",
+    error.code || error.name || "UNKNOWN_ERROR"
+  );
+
+  switch (error.code) {
+    case "ECONNREFUSED":
+      console.error(
+        "Database server unreachable or refusing connections."
+      );
+      break;
+
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      console.error(
+        "Database hostname could not be resolved. Check DB_HOST."
+      );
+      break;
+
+    case "ETIMEDOUT":
+      console.error(
+        "Database connection timed out. Check network access."
+      );
+      break;
+
+    case "ER_ACCESS_DENIED_ERROR":
+      console.error(
+        "Check database username, password and permissions."
+      );
+      break;
+
+    case "ER_BAD_DB_ERROR":
+      console.error(
+        "Database does not exist. Check DB_NAME."
+      );
+      break;
+
+    case "ER_DBACCESS_DENIED_ERROR":
+      console.error(
+        "Database user does not have access to the configured database."
+      );
+      break;
+
+    case "ER_TABLEACCESS_DENIED_ERROR":
+      console.error(
+        "Database user does not have the required table permissions."
+      );
+      break;
+
+    case "INVALID_PORT":
+      console.error(
+        "The configured application port is invalid."
+      );
+      break;
+
+    case "MODULE_NOT_FOUND":
+      console.error(
+        "A required application file or dependency is missing."
+      );
+      break;
+
+    default:
+      console.error(
+        "Check the managed database configuration, schema and dependencies."
+      );
+  }
+
+  console.error("========================================");
+
+  process.exit(1);
+});
